@@ -6,3 +6,4 @@ import LeanSimplex.Refinement
 import LeanSimplex.Batcher
 import LeanSimplex.Liveness
 import LeanSimplex.Optimizations
+import LeanSimplex.Reconfig
