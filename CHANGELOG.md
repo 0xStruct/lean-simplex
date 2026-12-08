@@ -4,6 +4,14 @@ Chronological log of all formalization milestones, proofs, oracle tooling, and `
 
 ---
 
+## [0.2.0] — 2026-12-08
+
+### `lean-simplex` Repository
+* Added `LeanSimplex/VrfElector.lean` (`vrfElector_mem`, `vrf_anti_grinding`, `vrf_eventual_finalization_after_gst`) formalizing unpredictable VRF-seeded leader election (`C-Simplex` / `lean_vrf`).
+* Added `LeanSimplex/Pipeline.lean` (`pipeline_push_preserves_inv`, `pipeline_commitHead_preserves_inv`, `pipeline_commitAll_eq_serial`, `pipeline_rollbackFrom_preserves_inv`) formalizing depth-$k$ concurrent speculative execution with prefix-commit and partial rollback.
+
+---
+
 ## [0.1.0] — 2026-12-08
 
 ### `lean-simplex` Repository

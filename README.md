@@ -20,6 +20,9 @@ Machine-checked **Lean 4** formal specification, safety/liveness proofs, and nat
 | `LeanSimplex.Batcher` | Lazy-verification `batcher` anti-pollution, conflict detection, and round-robin `Elector` | `batcher_transparency`, `batcher_detects_nullify_finalize`, `batcher_detects_conflicting_notarize`, `roundRobin_elects_honest_in_window` |
 | `LeanSimplex.Liveness` | Partial-synchrony (`GST`, `Δ`, `timerDuration > 3Δ`) timed execution & bounded finalization | `honest_validators_form_quorum`, `good_view_finalizes`, `eventual_finalization_after_gst` |
 | `LeanSimplex.Optimizations` | Formal safety proofs for all 4 toggleable `OptFlags` | `minimal_wal_preserves_xmss_watermark`, `minimal_wal_retains_signing_records`, `fast_path_blocks_nullification`, `fast_path_unique_per_view`, `pipelined_speculative_commit_eq`, `pipelined_speculative_rollback_safe`, `batcher_pruning_preserves_live_quorum` |
+| `LeanSimplex.Reconfig` | Multi-epoch dynamic validator-set reconfiguration safety | `epoch_finalized_blocks_nullification`, `epoch_notarization_unique`, `multi_epoch_chain_consistency` |
+| `LeanSimplex.VrfElector` | Unpredictable VRF-seeded leader election (`C-Simplex` / `lean_vrf`) | `vrfElector_mem`, `vrf_anti_grinding`, `vrf_eventual_finalization_after_gst` |
+| `LeanSimplex.Pipeline` | Depth-$k$ concurrent speculative execution with prefix-commit & partial rollback | `pipeline_push_preserves_inv`, `pipeline_commitHead_preserves_inv`, `pipeline_commitAll_eq_serial`, `pipeline_rollbackFrom_preserves_inv` |
 | `LeanSimplex.Oracle` | Native compiled differential test oracle (`lean-simplex-oracle`) | `--self-test` & flushed JSON-lines stdin/stdout REPL |
 
 ---
