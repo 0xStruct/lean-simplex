@@ -25,6 +25,11 @@ Chronological log of all formalization milestones, proofs, oracle tooling, and `
 | `d25360d` | `feat: prove multi-epoch validator-set reconfiguration safety in Reconfig.lean` | Added `LeanSimplex/Reconfig.lean` proving `epoch_finalized_blocks_nullification`, `epoch_notarization_unique`, and `multi_epoch_chain_consistency` across dynamic validator-set rotations. |
 | `a3989fd` | `ci: add GitHub Actions workflow and update CHANGELOG` | Added `.github/workflows/ci.yml` running `lake build` and `lean-simplex-oracle --self-test`. |
 | `80b043a` | `feat(oracle): add monotonic epoch command to lean-simplex-oracle` | Added `epoch <num>` REPL command preserving WAL + XMSS watermark across epoch handoffs. |
+| `85c8e2b` | `fix: replace List.contains_iff_mem with version-agnostic contains_eq_true_iff_mem for Lean v4.14 CI` | Tagged `v0.1.0` with green GitHub Actions CI (`lake build` + `--self-test` in 20s). |
+
+### Benchmarks (`m1n4-node`, `--release --views 50 --validators 6 --xmss --real-wal`)
+* **Baseline (all OFF):** `409.17 ms` (`122 blocks/s`, `150` real `sync_data()`, `600` `lean_xmss` verifs, `200` live buckets).
+* **All 4 flags ON (`all_on`):** **`152.57 ms`** (**`328 blocks/s`**, `3.05 ms/block`, `50` real `sync_data()`, `250` `lean_xmss` verifs, `2` live buckets) — **2.68× faster real wall-clock**, **3× fewer `fsync`s**, **58% fewer `lean_xmss` verifications**, **100× smaller live bucket memory**.
 
 ---
 

@@ -63,21 +63,25 @@ Example response:
    ```bash
    cargo test -p m1n4-node --test simplex_oracle_differential
    ```
-3. **Toggleable Optimization Flags & Benchmark (`SimplexOptFlags`):**
+3. **Toggleable Optimization Flags & Benchmarks (`SimplexOptFlags`):**
    ```bash
-   cargo run --release -p m1n4-node --example simplex_bench -- --views 500 --validators 6 --fsync-us 200 --certify-us 500
+   cargo run --release -p m1n4-node --example simplex_bench -- \
+     --views 50 --validators 6 --xmss --real-wal
    ```
 
-   Sample results (`views=500`, `validators=6`, `fsync_us=200`, `certify_us=500`, dev profile):
+   Production `--release` results with **real `lean_xmss` post-quantum signatures** and **real OS `File::sync_data()`** (zero simulated delays; `views=50`, `validators=6`):
 
-   | Config | CPU ms | Effective ms | Blocks/s | `fsync`s | Sig Verifs | Skipped | Fast/Norm Fin | Spec Commits | Live Buckets |
-   |---|---:|---:|---:|---:|---:|---:|---|---:|---:|
-   | `baseline` (all OFF) | 818.44 | 2468.44 | 203 | 7000 | 6000 | 0 | 0/500 | 0 | 2000 |
-   | `+minimal_wal_fsync` | 806.48 | 1256.48 | 398 | 1000 | 6000 | 0 | 0/500 | 0 | 2000 |
-   | `+fast_path_finalization` | 809.16 | 2459.16 | 203 | 7000 | 6000 | 0 | 500/0 | 0 | 2000 |
-   | `+pipelined_certify` | 825.54 | 2225.54 | 225 | 7000 | 6000 | 0 | 0/500 | 500 | 2000 |
-   | `+batcher_skip_pruning` | 625.81 | 2075.81 | 241 | 6000 | 5000 | 1000 | 0/500 | 0 | 4 |
-   | **`all_on` (all 4 ON)** | **326.48** | **426.48** | **1172** | **500** | **2500** | **3500** | **500/0** | **500** | **2** |
+   | Config | Wall ms | Blocks/s | Real `sync_data()` | `lean_xmss` Verifs | Skipped | Fast/Norm Fin | Live Buckets |
+   |---|---:|---:|---:|---:|---:|---|---:|
+   | `baseline` (all OFF) | 409.17 | 122 | 150 | 600 | 0 | 0/50 | 200 |
+   | `+minimal_wal_fsync` | 280.80 | 178 | 100 | 600 | 0 | 0/50 | 200 |
+   | `+fast_path_finalization` | 278.86 | 179 | 100 | 600 | 0 | 50/0 | 200 |
+   | `+pipelined_certify` | 424.19 | 118 | 150 | 600 | 0 | 0/50 | 200 |
+   | `+batcher_skip_pruning` | 420.31 | 119 | 150 | 500 | 100 | 0/50 | 4 |
+   | **`all_on` (all 4 ON)** | **152.57** | **328** | **50** | **250** | **350** | **50/0** | **2** |
+
+   * **2.68× faster wall-clock** (`409.17ms → 152.57ms`, **3.05 ms/block**), **3× fewer real disk `sync_data()` calls**, **58% fewer `lean_xmss` verifications**, and **100× smaller live bucket footprint**.
+   * *Note on single-flag rows:* `+pipelined_certify` saves serial execution/DA latency (shown when `--certify-us` is non-zero or with real STF/DA work), and `+batcher_skip_pruning` compounds with `+fast_path_finalization` (skipping the entire `Finalize` round once `>4/5` `Notarize` fast-finalizes).
 
 ---
 
