@@ -3,3 +3,4 @@ import LeanSimplex.Quorum
 import LeanSimplex.Safety
 import LeanSimplex.WalRecovery
 import LeanSimplex.Refinement
+import LeanSimplex.Batcher
