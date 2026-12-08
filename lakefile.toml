@@ -1,6 +1,10 @@
 name = "lean-simplex"
 version = "0.1.0"
-defaultTargets = ["LeanSimplex"]
+defaultTargets = ["LeanSimplex", "lean-simplex-oracle"]
 
 [[lean_lib]]
 name = "LeanSimplex"
+
+[[lean_exe]]
+name = "lean-simplex-oracle"
+root = "LeanSimplex.Oracle"
