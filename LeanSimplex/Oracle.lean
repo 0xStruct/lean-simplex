@@ -123,11 +123,15 @@ partial def repl (stdin : IO.FS.Stream) (st : ReplicaState) : IO UInt32 := do
     repl stdin st
   | .ok (.init id) =>
     let fresh := ReplicaState.init id
-    IO.println ("{\"init\":" ++ toString id ++ ",\"next_xmss_slot\":0}")
+    let stdout ← IO.getStdout
+    stdout.putStrLn ("{\"init\":" ++ toString id ++ ",\"next_xmss_slot\":0}")
+    stdout.flush
     repl stdin fresh
   | .ok (.event ev) =>
     let next := st.step ev
-    IO.println (stepResultJson st next)
+    let stdout ← IO.getStdout
+    stdout.putStrLn (stepResultJson st next)
+    stdout.flush
     repl stdin next
 
 end LeanSimplex.Oracle
