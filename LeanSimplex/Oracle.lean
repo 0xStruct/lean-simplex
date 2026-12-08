@@ -26,10 +26,11 @@ def voteToJson (v : SignedVote) : String :=
     ",\"view\":" ++ toString h ++
     ",\"slot\":" ++ toString v.slot ++ "}"
 
-/-- Extended oracle session state tracking `OptFlags` and `fsync` count alongside `ReplicaState`. -/
+/-- Extended oracle session state tracking `OptFlags`, `epoch`, and `fsync` count alongside `ReplicaState`. -/
 structure OracleSession where
   replica     : ReplicaState
   flags       : OptFlags := {}
+  epoch       : Nat := 0
   fsyncs      : Nat := 0
   speculative : Option Proposal := none
 
@@ -53,6 +54,7 @@ def stepResultJson (prev next : OracleSession) : String :=
 inductive OracleCmd where
   | init (id : ValidatorId)
   | setFlags (f : OptFlags)
+  | setEpoch (e : Nat)
   | event (ev : ReplicaEvent)
   | noop
   deriving Repr
@@ -71,6 +73,10 @@ def parseLine (line : String) : Except String OracleCmd := do
     match idStr.toNat? with
     | some id => pure (.init id)
     | none => throw s!"invalid validator id: {idStr}"
+  | ["epoch", eStr] =>
+    match eStr.toNat? with
+    | some e => pure (.setEpoch e)
+    | none => throw s!"invalid epoch: {eStr}"
   | ["flags", mw, fp, pc, bp] =>
     match parseBool? mw, parseBool? fp, parseBool? pc, parseBool? bp with
     | some b1, some b2, some b3, some b4 =>
@@ -187,6 +193,14 @@ partial def repl (stdin : IO.FS.Stream) (sess : OracleSession) : IO UInt32 := do
       ",\"fast_path_finalization\":" ++ toString f.fastPathFinalization ++
       ",\"pipelined_certify\":" ++ toString f.pipelinedCertify ++
       ",\"batcher_skip_pruning\":" ++ toString f.batcherSkipPruning ++ "}")
+    stdout.flush
+    repl stdin updated
+  | .ok (.setEpoch e) =>
+    let nextEpoch := if e >= sess.epoch then e else sess.epoch
+    let updated := { sess with epoch := nextEpoch }
+    let stdout ← IO.getStdout
+    stdout.putStrLn ("{\"epoch\":" ++ toString updated.epoch ++
+      ",\"next_xmss_slot\":" ++ toString updated.replica.nextXmssSlot ++ "}")
     stdout.flush
     repl stdin updated
   | .ok (.event ev) =>
