@@ -71,10 +71,9 @@ def DepthKPipeline.rollbackFrom {S : Type} (st : DepthKPipeline S) (v : View) : 
 
 private theorem getLast?_cons_eq {α : Type} (a : α) (as : List α) :
     (a :: as).getLast? = match as.getLast? with | some x => some x | none => some a := by
-  induction as generalizing a with
+  cases as with
   | nil => rfl
-  | cons b bs ih =>
-    simp [List.getLast?]
+  | cons b bs => rfl
 
 private theorem inflightInv_append_single {S : Type} (exec : S → Proposal → S)
     (base : S) (xs : List (Proposal × S)) (p : Proposal)
