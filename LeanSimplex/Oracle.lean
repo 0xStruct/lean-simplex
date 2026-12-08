@@ -1,5 +1,6 @@
 import LeanSimplex.Types
 import LeanSimplex.WalRecovery
+import LeanSimplex.Optimizations
 
 namespace LeanSimplex.Oracle
 
@@ -25,31 +26,41 @@ def voteToJson (v : SignedVote) : String :=
     ",\"view\":" ++ toString h ++
     ",\"slot\":" ++ toString v.slot ++ "}"
 
+/-- Extended oracle session state tracking `OptFlags` and `fsync` count alongside `ReplicaState`. -/
+structure OracleSession where
+  replica     : ReplicaState
+  flags       : OptFlags := {}
+  fsyncs      : Nat := 0
+  speculative : Option Proposal := none
+
 /-- Format a single step result as a JSON line. -/
-def stepResultJson (prev next : ReplicaState) : String :=
+def stepResultJson (prev next : OracleSession) : String :=
   let emittedJson :=
-    if next.emitted.length > prev.emitted.length then
-      match next.emitted with
+    if next.replica.emitted.length > prev.replica.emitted.length then
+      match next.replica.emitted with
       | v :: _ => voteToJson v
       | [] => "null"
     else
       "null"
   "{\"emitted\":" ++ emittedJson ++
-  ",\"next_xmss_slot\":" ++ toString next.nextXmssSlot ++
-  ",\"wal_len\":" ++ toString next.wal.length ++
-  ",\"total_emitted\":" ++ toString next.emitted.length ++ "}"
+  ",\"next_xmss_slot\":" ++ toString next.replica.nextXmssSlot ++
+  ",\"wal_len\":" ++ toString next.replica.wal.length ++
+  ",\"total_emitted\":" ++ toString next.replica.emitted.length ++
+  ",\"fsyncs\":" ++ toString next.fsyncs ++
+  ",\"speculative\":" ++ (if next.speculative.isSome then "true" else "false") ++ "}"
 
-/-- Parse a whitespace-delimited command line into a `ReplicaEvent` (or `init`). -/
+/-- Parse a whitespace-delimited command line into a `ReplicaEvent`, `init`, or `flags`. -/
 inductive OracleCmd where
   | init (id : ValidatorId)
+  | setFlags (f : OptFlags)
   | event (ev : ReplicaEvent)
   | noop
   deriving Repr
 
 def parseBool? : String → Option Bool
-  | "true"  => some true
-  | "false" => some false
-  | _       => none
+  | "true" | "1"  => some true
+  | "false" | "0" => some false
+  | _             => none
 
 def parseLine (line : String) : Except String OracleCmd := do
   let cleaned := (line.replace "\r" "").replace "\n" ""
@@ -60,6 +71,16 @@ def parseLine (line : String) : Except String OracleCmd := do
     match idStr.toNat? with
     | some id => pure (.init id)
     | none => throw s!"invalid validator id: {idStr}"
+  | ["flags", mw, fp, pc, bp] =>
+    match parseBool? mw, parseBool? fp, parseBool? pc, parseBool? bp with
+    | some b1, some b2, some b3, some b4 =>
+      pure (.setFlags {
+        minimalWalFsync := b1
+        fastPathFinalization := b2
+        pipelinedCertify := b3
+        batcherSkipPruning := b4
+      })
+    | _, _, _, _ => throw s!"invalid flags args: {line}"
   | ["notarize", vStr, pvStr, pdStr, dStr] =>
     match vStr.toNat?, pvStr.toNat?, pdStr.toNat?, dStr.toNat? with
     | some v, some pv, some pd, some d =>
@@ -111,7 +132,39 @@ def runSelfTest : IO UInt32 := do
   IO.println s!"lean-simplex-oracle self-test OK (emitted={finalSt.emitted.length}, next_xmss_slot={finalSt.nextXmssSlot})"
   return 0
 
-partial def repl (stdin : IO.FS.Stream) (st : ReplicaState) : IO UInt32 := do
+def stepSession (sess : OracleSession) (ev : ReplicaEvent) : OracleSession :=
+  let nextReplica :=
+    match ev with
+    | .crashAndRecover =>
+      if sess.flags.minimalWalFsync then
+        let stripped := stripNonSigningWal sess.replica.wal
+        { sess.replica with
+          wal := stripped
+          rounds := replayRounds stripped
+          nextXmssSlot := walNextSlot stripped }
+      else
+        sess.replica.recover
+    | _ => sess.replica.step ev
+  let emittedNew := nextReplica.emitted.length > sess.replica.emitted.length
+  let fsyncDelta :=
+    match ev with
+    | .crashAndRecover => 0
+    | .doCertify _ _ => if sess.flags.minimalWalFsync then 0 else 1
+    | _ => if emittedNew then 1 else 0
+  let nextSpec :=
+    if !sess.flags.pipelinedCertify then none
+    else match ev with
+    | .doNotarize p => if emittedNew then some p else sess.speculative
+    | .doFinalize _ => if emittedNew then none else sess.speculative
+    | .doNullify _  => if emittedNew then none else sess.speculative
+    | .crashAndRecover => none
+    | .doCertify _ _ => sess.speculative
+  { sess with
+    replica := nextReplica
+    fsyncs := sess.fsyncs + fsyncDelta
+    speculative := nextSpec }
+
+partial def repl (stdin : IO.FS.Stream) (sess : OracleSession) : IO UInt32 := do
   let line ← stdin.getLine
   if line.isEmpty then
     return 0
@@ -120,17 +173,26 @@ partial def repl (stdin : IO.FS.Stream) (st : ReplicaState) : IO UInt32 := do
     IO.eprintln s!"error: {msg}"
     return 1
   | .ok .noop =>
-    repl stdin st
+    repl stdin sess
   | .ok (.init id) =>
-    let fresh := ReplicaState.init id
+    let fresh : OracleSession := { replica := ReplicaState.init id, flags := sess.flags }
     let stdout ← IO.getStdout
     stdout.putStrLn ("{\"init\":" ++ toString id ++ ",\"next_xmss_slot\":0}")
     stdout.flush
     repl stdin fresh
-  | .ok (.event ev) =>
-    let next := st.step ev
+  | .ok (.setFlags f) =>
+    let updated := { sess with flags := f }
     let stdout ← IO.getStdout
-    stdout.putStrLn (stepResultJson st next)
+    stdout.putStrLn ("{\"flags_set\":true,\"minimal_wal_fsync\":" ++ toString f.minimalWalFsync ++
+      ",\"fast_path_finalization\":" ++ toString f.fastPathFinalization ++
+      ",\"pipelined_certify\":" ++ toString f.pipelinedCertify ++
+      ",\"batcher_skip_pruning\":" ++ toString f.batcherSkipPruning ++ "}")
+    stdout.flush
+    repl stdin updated
+  | .ok (.event ev) =>
+    let next := stepSession sess ev
+    let stdout ← IO.getStdout
+    stdout.putStrLn (stepResultJson sess next)
     stdout.flush
     repl stdin next
 
@@ -141,4 +203,4 @@ def main (args : List String) : IO UInt32 := do
     LeanSimplex.Oracle.runSelfTest
   else
     let stdin ← IO.getStdin
-    LeanSimplex.Oracle.repl stdin (LeanSimplex.ReplicaState.init 0)
+    LeanSimplex.Oracle.repl stdin { replica := LeanSimplex.ReplicaState.init 0 }
