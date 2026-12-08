@@ -29,7 +29,7 @@ theorem mem_honestIds_of_not_byz (vals : List Validator) (byz : List ValidatorId
     {v : Validator} (hvMem : v ∈ vals) (hvHon : byz.contains v.id = false) :
     (honestIds vals byz).contains v.id = true := by
   unfold honestIds
-  rw [List.contains_iff_mem, List.mem_map]
+  rw [contains_eq_true_iff_mem, List.mem_map]
   refine ⟨v, ?_, rfl⟩
   rw [List.mem_filter]
   exact ⟨hvMem, by rw [hvHon]; rfl⟩
@@ -39,7 +39,7 @@ theorem not_byz_of_mem_honestIds (vals : List Validator) (byz : List ValidatorId
     {id : ValidatorId} (hIn : (honestIds vals byz).contains id = true) :
     byz.contains id = false := by
   unfold honestIds at hIn
-  rw [List.contains_iff_mem, List.mem_map] at hIn
+  rw [contains_eq_true_iff_mem, List.mem_map] at hIn
   obtain ⟨v, hvFilt, hvId⟩ := hIn
   rw [List.mem_filter] at hvFilt
   rw [← hvId]

@@ -47,7 +47,7 @@ theorem mem_validSignersFor (verify : SignedVote → Bool) (subj : Subject)
     (hMem : m ∈ msgs) (hVer : verify m = true) (hSubj : m.subject = subj) :
     (validSignersFor verify subj msgs).contains m.signer = true := by
   unfold validSignersFor
-  rw [List.contains_iff_mem, List.mem_map]
+  rw [contains_eq_true_iff_mem, List.mem_map]
   refine ⟨m, ?_, rfl⟩
   rw [List.mem_filter]
   exact ⟨hMem, by simp [hVer, hSubj]⟩
@@ -217,7 +217,7 @@ theorem roundRobin_elects_honest_in_window
         have hSub : ∀ id, (us.map (fun x => x.id)).contains id = true →
             (u.id :: us.map (fun x => x.id)).contains id = true := by
           intro id hIn
-          rw [List.contains_iff_mem] at hIn ⊢
+          rw [contains_eq_true_iff_mem] at hIn ⊢
           exact List.Mem.tail _ hIn
         have hGe := stakeOf_mono us hSub
         have hLe := stakeOf_le_totalStake us (u.id :: us.map (fun x => x.id))

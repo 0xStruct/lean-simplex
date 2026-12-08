@@ -24,6 +24,14 @@ def IsQuorum (vals : List Validator) (signers : List ValidatorId) : Prop :=
 def ByzantineBound (vals : List Validator) (byz : List ValidatorId) : Prop :=
   3 * stakeOf vals byz ≤ totalStake vals
 
+/-- Version-agnostic equivalence between `List.contains` and `List.Mem` on `ValidatorId`. -/
+theorem contains_eq_true_iff_mem (l : List ValidatorId) (x : ValidatorId) :
+    l.contains x = true ↔ x ∈ l := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+    simp only [List.contains_cons, Bool.or_eq_true, beq_iff_eq, List.mem_cons, ih]
+
 /-- Helper: membership in `interIds` equals membership in both lists. -/
 theorem contains_interIds (s₁ s₂ : List ValidatorId) (x : ValidatorId) :
     (interIds s₁ s₂).contains x = (s₁.contains x && s₂.contains x) := by

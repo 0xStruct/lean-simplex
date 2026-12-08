@@ -224,7 +224,7 @@ theorem batcher_pruning_preserves_live_quorum
       (validSignersFor verify subj (pruneBefore minLiveView msgs)).contains id = true := by
     intro id hIn
     unfold validSignersFor at hIn ⊢
-    rw [List.contains_iff_mem, List.mem_map] at hIn ⊢
+    rw [contains_eq_true_iff_mem, List.mem_map] at hIn ⊢
     obtain ⟨m, hmFilt, hmSig⟩ := hIn
     rw [List.mem_filter] at hmFilt
     obtain ⟨hmMem, hmCond⟩ := hmFilt
