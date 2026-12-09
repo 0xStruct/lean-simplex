@@ -2,8 +2,8 @@ import LeanSimplex.Types
 
 namespace LeanSimplex
 
-/-- Durable write-ahead log (WAL / `commonware_storage::journal`) entry persisted BEFORE
-    broadcasting any vote or advancing local round state. -/
+/-- Replica replay record. Signing records are persisted before broadcasting a vote.
+    Minimal-WAL mode keeps certification records only until a crash. -/
 inductive WalRecord where
   | notarize (p : Proposal) (slot : XmssSlot)
   | certify  (p : Proposal) (ok : Bool)
@@ -58,14 +58,43 @@ def walNextSlot : List WalRecord → XmssSlot
     | some s => max (s + 1) (walNextSlot rs)
     | none   => walNextSlot rs
 
-/-- Complete replica state combining volatile memory, durable WAL, XMSS watermark,
-    and the history of all votes ever broadcast to the network. -/
+/-- Retain exactly the signing records, which are durable in minimal-WAL mode. -/
+def stripNonSigningWal (wal : List WalRecord) : List WalRecord :=
+  wal.filter (fun r => r.xmssSlot?.isSome)
+
+theorem minimal_wal_preserves_xmss_watermark (wal : List WalRecord) :
+    walNextSlot (stripNonSigningWal wal) = walNextSlot wal := by
+  induction wal with
+  | nil => rfl
+  | cons r rs ih =>
+    cases hr : r.xmssSlot? <;> simp [stripNonSigningWal, walNextSlot, hr, ← ih]
+
+theorem minimal_wal_retains_signing_records (wal : List WalRecord) (r : WalRecord) (s : XmssSlot)
+    (hMem : r ∈ wal) (hSlot : r.xmssSlot? = some s) :
+    r ∈ stripNonSigningWal wal := by
+  simp [stripNonSigningWal, hMem, hSlot]
+
+private theorem replayRounds_stripNonSigningWal (wal : List WalRecord) (h : View) :
+    replayRounds (stripNonSigningWal wal) h = { replayRounds wal h with certified := none } := by
+  induction wal with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [stripNonSigningWal, WalRecord.xmssSlot?, Option.isSome] at ih
+    cases r <;>
+      simp only [stripNonSigningWal, List.filter_cons, WalRecord.xmssSlot?, Option.isSome,
+        Bool.true_eq, ↓reduceIte, Bool.false_eq_true, replayRounds, applyWalRecord] <;>
+      rw [ih] <;> split <;> rfl
+
+/-- Replica state with volatile rounds, the replay log, the XMSS watermark, and execution history. -/
 structure ReplicaState where
   id           : ValidatorId
   rounds       : View → RoundState
   wal          : List WalRecord
   nextXmssSlot : XmssSlot
   emitted      : List SignedVote
+  /-- Ghost history of successful certifications, which remains available to the proof
+      after their volatile records are lost. Voting guards consult only `rounds`. -/
+  certifiedHistory : List Proposal := []
 
 /-- Fresh genesis replica state. -/
 def ReplicaState.init (id : ValidatorId) : ReplicaState :=
@@ -82,6 +111,10 @@ def ReplicaState.recover (st : ReplicaState) : ReplicaState :=
     rounds := replayRounds st.wal
     nextXmssSlot := walNextSlot st.wal }
 
+/-- Recover only durable signing records while preserving the execution's ghost history. -/
+def ReplicaState.recoverMinimal (st : ReplicaState) : ReplicaState :=
+  { st with wal := stripNonSigningWal st.wal }.recover
+
 /-- Events handled by the executable replica state machine. -/
 inductive ReplicaEvent where
   | doNotarize (p : Proposal)
@@ -89,6 +122,7 @@ inductive ReplicaEvent where
   | doFinalize (p : Proposal)
   | doNullify  (v : View)
   | crashAndRecover
+  | crashAndRecoverMinimal
   deriving Repr, BEq, DecidableEq
 
 /-- Executable Commonware Simplex replica transition function with write-before-send WAL
@@ -114,7 +148,8 @@ def ReplicaState.step (st : ReplicaState) (ev : ReplicaEvent) : ReplicaState :=
       let entry := WalRecord.certify p ok
       { st with
         rounds := applyWalRecord st.rounds entry
-        wal := entry :: st.wal }
+        wal := entry :: st.wal
+        certifiedHistory := if ok then p :: st.certifiedHistory else st.certifiedHistory }
     else
       st
   | .doFinalize p =>
@@ -145,6 +180,8 @@ def ReplicaState.step (st : ReplicaState) (ev : ReplicaEvent) : ReplicaState :=
       st
   | .crashAndRecover =>
     st.recover
+  | .crashAndRecoverMinimal =>
+    st.recoverMinimal
 
 /-- Run a sequence of events (including arbitrary crashes) from an initial state. -/
 def ReplicaState.runTrace (st : ReplicaState) : List ReplicaEvent → ReplicaState
@@ -176,6 +213,9 @@ structure ReplicaInv (st : ReplicaState) : Prop where
   /-- Every `certified = some (p, true)` in `rounds` came from a `certify p true` WAL record. -/
   rounds_certified_in_wal :
     ∀ h p, (st.rounds h).certified = some (p, true) → WalRecord.certify p true ∈ st.wal
+  /-- Every successful certification in the replay log was recorded in the execution history. -/
+  wal_certification_recorded :
+    ∀ p, WalRecord.certify p true ∈ st.wal → p ∈ st.certifiedHistory
   /-- No two `notarize` WAL records in the same view have different proposals. -/
   wal_unique_notarize :
     ∀ p₁ s₁ p₂ s₂,
@@ -190,9 +230,9 @@ structure ReplicaInv (st : ReplicaState) : Prop where
   wal_nullify_finalize_mutex :
     ∀ p s₁ s₂,
       WalRecord.finalize p s₁ ∈ st.wal → WalRecord.nullify p.view s₂ ∈ st.wal → False
-  /-- Every `finalize` WAL record is preceded by a `certify p true` WAL record. -/
+  /-- Every `finalize` WAL record has a successful certification in the execution history. -/
   wal_finalize_certified :
-    ∀ p s, WalRecord.finalize p s ∈ st.wal → WalRecord.certify p true ∈ st.wal
+    ∀ p s, WalRecord.finalize p s ∈ st.wal → p ∈ st.certifiedHistory
   /-- All signing slots recorded in `wal` are strictly below `walNextSlot st.wal`. -/
   wal_slots_lt_next :
     ∀ r ∈ st.wal, ∀ s, r.xmssSlot? = some s → s < walNextSlot st.wal
@@ -229,6 +269,7 @@ theorem ReplicaInv.init (id : ValidatorId) : ReplicaInv (ReplicaState.init id) w
   wal_finalize_reflected := by intro _ _ h; cases h
   wal_nullify_reflected := by intro _ _ h; cases h
   rounds_certified_in_wal := by intro h p hc; simp [ReplicaState.init] at hc
+  wal_certification_recorded := by intro _ h; cases h
   wal_unique_notarize := by intro _ _ _ _ h; cases h
   wal_unique_finalize := by intro _ _ _ _ h; cases h
   wal_nullify_finalize_mutex := by intro _ _ _ h; cases h
@@ -296,12 +337,52 @@ theorem ReplicaInv.step {st : ReplicaState} (hInv : ReplicaInv st) (ev : Replica
     -- Crash wipes volatile state and replays from `st.wal`, which by `hInv` is identical!
     have hEq : st.recover = st := by
       cases st with
-      | mk id rounds wal nextXmssSlot emitted =>
+      | mk id rounds wal nextXmssSlot emitted certifiedHistory =>
         have hr := hInv.rounds_eq_replay
         have hs := hInv.slot_eq_wal
         simp only at hr hs
         simp only [ReplicaState.recover, hr, hs]
     simpa [ReplicaState.step, hEq] using hInv
+  | crashAndRecoverMinimal =>
+    have inWal : ∀ {r}, r ∈ stripNonSigningWal st.wal → r ∈ st.wal :=
+      fun h => (List.mem_filter.mp h).1
+    have recoveredRound (h : View) :
+        (st.recoverMinimal.rounds h) = { st.rounds h with certified := none } := by
+      simp only [ReplicaState.recoverMinimal, ReplicaState.recover,
+        replayRounds_stripNonSigningWal, hInv.rounds_eq_replay]
+    change ReplicaInv st.recoverMinimal
+    exact {
+      rounds_eq_replay := rfl
+      slot_eq_wal := rfl
+      emitted_in_wal := by
+        intro v hv
+        obtain ⟨hId, r, hr, hSubject, hSlot⟩ := hInv.emitted_in_wal v hv
+        exact ⟨hId, r, minimal_wal_retains_signing_records _ _ _ hr hSlot, hSubject, hSlot⟩
+      wal_notarize_reflected := by
+        intro p s hp
+        rw [recoveredRound]
+        exact hInv.wal_notarize_reflected p s (inWal hp)
+      wal_finalize_reflected := by
+        intro p s hp
+        rw [recoveredRound]
+        exact hInv.wal_finalize_reflected p s (inWal hp)
+      wal_nullify_reflected := by
+        intro h s hh
+        rw [recoveredRound]
+        exact hInv.wal_nullify_reflected h s (inWal hh)
+      rounds_certified_in_wal := by
+        intro h p hc
+        rw [recoveredRound] at hc
+        cases hc
+      wal_certification_recorded := fun p hp => hInv.wal_certification_recorded p (inWal hp)
+      wal_unique_notarize := fun _ _ _ _ h₁ h₂ => hInv.wal_unique_notarize _ _ _ _ (inWal h₁) (inWal h₂)
+      wal_unique_finalize := fun _ _ _ _ h₁ h₂ => hInv.wal_unique_finalize _ _ _ _ (inWal h₁) (inWal h₂)
+      wal_nullify_finalize_mutex := fun _ _ _ h₁ h₂ =>
+        hInv.wal_nullify_finalize_mutex _ _ _ (inWal h₁) (inWal h₂)
+      wal_finalize_certified := fun _ _ hp => hInv.wal_finalize_certified _ _ (inWal hp)
+      wal_slots_lt_next := walNextSlot_gt_mem _
+      wal_xmss_slot_unique := fun _ h₁ _ h₂ => hInv.wal_xmss_slot_unique _ (inWal h₁) _ (inWal h₂)
+    }
   | doNotarize p =>
     simp only [ReplicaState.step]
     split
@@ -373,10 +454,14 @@ theorem ReplicaInv.step {st : ReplicaState} (hInv : ReplicaInv st) (ev : Replica
           | tail _ hMem₁ =>
             cases h₂ with
             | tail _ hMem₂ => exact hInv.wal_nullify_finalize_mutex q s₁ s₂ hMem₁ hMem₂
+        wal_certification_recorded := by
+          intro q hq
+          cases hq with
+          | tail _ hMem => exact hInv.wal_certification_recorded q hMem
         wal_finalize_certified := by
           intro q s hq
           cases hq with
-          | tail _ hMem => exact List.Mem.tail _ (hInv.wal_finalize_certified q s hMem)
+          | tail _ hMem => exact hInv.wal_finalize_certified q s hMem
         wal_slots_lt_next := walNextSlot_gt_mem _
         wal_xmss_slot_unique := by
           intro r₁ h₁ r₂ h₂ s hs₁ hs₂
@@ -452,10 +537,17 @@ theorem ReplicaInv.step {st : ReplicaState} (hInv : ReplicaInv st) (ev : Replica
           | tail _ hMem₁ =>
             cases h₂ with
             | tail _ hMem₂ => exact hInv.wal_nullify_finalize_mutex q s₁ s₂ hMem₁ hMem₂
+        wal_certification_recorded := by
+          intro q hq
+          cases hq with
+          | head => simp
+          | tail _ hMem =>
+            cases ok <;> simp [hInv.wal_certification_recorded q hMem]
         wal_finalize_certified := by
           intro q s hq
           cases hq with
-          | tail _ hMem => exact List.Mem.tail _ (hInv.wal_finalize_certified q s hMem)
+          | tail _ hMem =>
+            cases ok <;> simp [hInv.wal_finalize_certified q s hMem]
         wal_slots_lt_next := walNextSlot_gt_mem _
         wal_xmss_slot_unique := by
           intro r₁ h₁ r₂ h₂ s hs₁ hs₂
@@ -546,11 +638,15 @@ theorem ReplicaInv.step {st : ReplicaState} (hInv : ReplicaInv st) (ev : Replica
           | tail _ hMem₁ =>
             cases h₂ with
             | tail _ hMem₂ => exact hInv.wal_nullify_finalize_mutex q s₁ s₂ hMem₁ hMem₂
+        wal_certification_recorded := by
+          intro q hq
+          cases hq with
+          | tail _ hMem => exact hInv.wal_certification_recorded q hMem
         wal_finalize_certified := by
           intro q s hq
           cases hq with
-          | head => exact List.Mem.tail _ (hInv.rounds_certified_in_wal p.view p hCert)
-          | tail _ hMem => exact List.Mem.tail _ (hInv.wal_finalize_certified q s hMem)
+          | head => exact hInv.wal_certification_recorded p (hInv.rounds_certified_in_wal p.view p hCert)
+          | tail _ hMem => exact hInv.wal_finalize_certified q s hMem
         wal_slots_lt_next := walNextSlot_gt_mem _
         wal_xmss_slot_unique := by
           intro r₁ h₁ r₂ h₂ s hs₁ hs₂
@@ -638,10 +734,14 @@ theorem ReplicaInv.step {st : ReplicaState} (hInv : ReplicaInv st) (ev : Replica
               have hSome := hInv.wal_finalize_reflected q s₁ hMem₁
               cases hOpt : (st.rounds q.view).finalized <;> simp [hOpt] at hFinNone hSome
             | tail _ hMem₂ => exact hInv.wal_nullify_finalize_mutex q s₁ s₂ hMem₁ hMem₂
+        wal_certification_recorded := by
+          intro q hq
+          cases hq with
+          | tail _ hMem => exact hInv.wal_certification_recorded q hMem
         wal_finalize_certified := by
           intro q s hq
           cases hq with
-          | tail _ hMem => exact List.Mem.tail _ (hInv.wal_finalize_certified q s hMem)
+          | tail _ hMem => exact hInv.wal_finalize_certified q s hMem
         wal_slots_lt_next := walNextSlot_gt_mem _
         wal_xmss_slot_unique := by
           intro r₁ h₁ r₂ h₂ s hs₁ hs₂

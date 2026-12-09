@@ -97,6 +97,7 @@ structure TimedExecution (vals : List Validator) (byz : List ValidatorId) (H : V
   enterTime    : ValidatorId → View → Nat
   /-- Proposal broadcast by the leader of view `h`, and the time it was proposed. -/
   proposalOf   : View → Proposal
+  proposal_view : ∀ h, (proposalOf h).view = h
   proposeTime  : View → Nat
   /-- Time at which validator `id` broadcasts `Notarize` for `proposalOf h`. -/
   notarizeTime : ValidatorId → View → Nat

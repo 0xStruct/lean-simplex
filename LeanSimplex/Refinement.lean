@@ -16,8 +16,8 @@ invoking `doNotarize` / `doFinalize`, the induced global `VoteHistory` satisfies
 `HonestRules`, and therefore `chain_consistency` and `finalized_chain_comparable` hold
 for the executable crash-prone system. -/
 
-/-- Network configuration: a validator set, a Byzantine subset, and per-validator event traces
-    (which may contain arbitrary `ReplicaEvent.crashAndRecover` events). -/
+/-- Network configuration with a validator set, a Byzantine subset, and per-validator event
+    traces that may contain ordinary or minimal-WAL recoveries. -/
 structure NetworkRun where
   vals   : List Validator
   byz    : List ValidatorId
@@ -49,10 +49,11 @@ structure InducedHistory (run : NetworkRun) where
       (history.votedFinalize id p ↔
         ∃ s, ({ signer := id, subject := .finalize p, slot := s } : SignedVote) ∈
           (run.stateOf id).emitted)
-  /-- For honest validators, `certified` reflects the WAL-persisted `certify p true` record. -/
+  /-- For honest validators, `certified` reflects a successful certification in the trace,
+      even if minimal-WAL recovery discarded its volatile record. -/
   honest_certified :
     ∀ id p, run.byz.contains id = false →
-      (history.certified id p ↔ WalRecord.certify p true ∈ (run.stateOf id).wal)
+      (history.certified id p ↔ p ∈ (run.stateOf id).certifiedHistory)
 
 /-- External certificate guards checked by the `voter` actor before triggering
     `doNotarize` / `doFinalize` on the local replica state machine. -/

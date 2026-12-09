@@ -29,50 +29,7 @@ structure OptFlags where
   batcherSkipPruning   : Bool := false
   deriving Repr, BEq, DecidableEq
 
-/-! ### Optimization 1: Minimal WAL `fsync`s -/
-
-/-- Strip non-signing (`certify`) records from a WAL, retaining only records that consume an
-    XMSS signing slot (`notarize`, `finalize`, `nullify`). -/
-def stripNonSigningWal : List WalRecord → List WalRecord
-  | [] => []
-  | r :: rs =>
-    match r.xmssSlot? with
-    | some _ => r :: stripNonSigningWal rs
-    | none   => stripNonSigningWal rs
-
-/-- Theorem 1a (Minimal WAL Watermark Preservation):
-    Eliding `fsync` on non-signing (`certify`) WAL records produces the EXACT same recovered
-    `walNextSlot` watermark after a crash. -/
-theorem minimal_wal_preserves_xmss_watermark (wal : List WalRecord) :
-    walNextSlot (stripNonSigningWal wal) = walNextSlot wal := by
-  induction wal with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [stripNonSigningWal, walNextSlot]
-    cases hr : r.xmssSlot? with
-    | none =>
-      exact ih
-    | some s =>
-      simp only [walNextSlot, hr, ih]
-
-/-- Theorem 1b (Minimal WAL Preserves All Signing Records):
-    Every signing record in `wal` is retained in `stripNonSigningWal wal`, so crash recovery
-    still blocks `ConflictingNotarize`, `ConflictingFinalize`, `NullifyFinalize`, and XMSS reuse. -/
-theorem minimal_wal_retains_signing_records (wal : List WalRecord) (r : WalRecord) (s : XmssSlot)
-    (hMem : r ∈ wal) (hSlot : r.xmssSlot? = some s) :
-    r ∈ stripNonSigningWal wal := by
-  induction wal with
-  | nil => cases hMem
-  | cons a as ih =>
-    simp only [stripNonSigningWal]
-    cases hMem with
-    | head =>
-      rw [hSlot]
-      exact List.Mem.head _
-    | tail _ hTail =>
-      cases ha : a.xmssSlot? with
-      | none => exact ih hTail
-      | some _ => exact List.Mem.tail _ (ih hTail)
+/-! Minimal WAL recovery and its invariant proofs are defined in `WalRecovery.lean`. -/
 
 /-! ### Optimization 2: 2-Hop Fast-Path Finalization (Minimmit-Style Super-Quorum) -/
 

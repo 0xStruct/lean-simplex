@@ -7,7 +7,7 @@ Chronological log of all formalization milestones, proofs, oracle tooling, and `
 ## [0.2.0] — 2026-12-08
 
 ### `lean-simplex` Repository
-* Added `LeanSimplex/VrfElector.lean` (`vrfElector_mem`, `vrf_anti_grinding`, `vrf_eventual_finalization_after_gst`) formalizing unpredictable VRF-seeded leader election (`C-Simplex` / `lean_vrf`).
+* Added `LeanSimplex/VrfElector.lean` for VRF-seeded election. The seed agreement theorem (`vrf_notarized_seed_agreement`, originally `vrf_anti_grinding`) compares observations of the notarized proposal under a common prior seed.
 * Added `LeanSimplex/Pipeline.lean` (`pipeline_push_preserves_inv`, `pipeline_commitHead_preserves_inv`, `pipeline_commitAll_eq_serial`, `pipeline_rollbackFrom_preserves_inv`) formalizing depth-$k$ concurrent speculative execution with prefix-commit and partial rollback.
 
 ---

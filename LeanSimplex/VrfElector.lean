@@ -6,17 +6,16 @@ import LeanSimplex.Liveness
 
 namespace LeanSimplex
 
-/-! ### Unpredictable VRF-Seeded Leader Election (`C-Simplex` / `lean_vrf`)
+/-! ### VRF-Seeded Leader Election (`C-Simplex` / `lean_vrf`)
 
-Formalizes VRF-seeded leader election (e.g., `bls12381_threshold` VRF or PQ `lean_vrf`)
-where each view's randomness seed is deterministically derived from the unique certificate
-of the previous view.
+Models a deterministic election from an abstract VRF output. Given a common prior seed,
+observers of the previous view's notarized proposal agree on the derived seed and leader.
+Cryptographic unpredictability and bias during proposal selection are outside this model.
 
 Key properties proved:
 1. `vrfElector_mem`: Every elected leader belongs to the active validator committee `vals`.
-2. `vrf_anti_grinding`: Because at most one proposal can be notarized per view under
-   `ByzantineBound`, Byzantine validators cannot grind or fork the next view's VRF seed
-   or leader assignment.
+2. `vrf_notarized_seed_agreement`: Uniqueness of the notarized proposal makes the derived
+   seed and leader agree across observations of that view.
 3. `vrf_eventual_finalization_after_gst`: Under a fair VRF oracle (hitting an honest
    leader within window `W`), post-GST finalization is guaranteed within `W` views. -/
 
@@ -47,11 +46,11 @@ theorem vrfElector_mem (vals : List Validator) (hNe : vals ≠ [])
   have hIdx : idx < vals.length := Nat.mod_lt _ hLen
   exact ⟨vals[idx]'hIdx, List.getElem_mem hIdx, rfl⟩
 
-/-- Theorem 2 (Anti-Grinding / Unforkable Leader Assignment):
+/-- Theorem 2 (Seed and Leader Agreement):
     If view `v + 1`'s VRF seed is derived from the notarized proposal at view `v`
     (`deriveSeed prevSeed p`), then under `ByzantineBound` and `HonestRules`, any two
     notarizations observed at view `v` produce the EXACT SAME VRF seed and leader for `v + 1`. -/
-theorem vrf_anti_grinding
+theorem vrf_notarized_seed_agreement
     {H : VoteHistory} {vals : List Validator} (hNe : vals ≠ []) {byz : List ValidatorId}
     (hByz : ByzantineBound vals byz) (hRules : HonestRules H vals byz)
     (vrf : VrfOracle) (deriveSeed : VrfSeed → Proposal → VrfSeed) (prevSeed : VrfSeed)
@@ -64,6 +63,10 @@ theorem vrf_anti_grinding
   have hEq : p₁ = p₂ := notarization_unique_per_view hByz hRules hNot₁ hNot₂ hView
   subst hEq
   exact ⟨rfl, rfl⟩
+
+/-- Compatibility name for the fixed-history seed agreement theorem. -/
+@[deprecated vrf_notarized_seed_agreement (since := "2026-12-10")]
+abbrev vrf_anti_grinding := @vrf_notarized_seed_agreement
 
 /-- Theorem 3 (Post-GST Liveness with Fair VRF Elector):
     If `vrfElector` hits an honest validator within a window of `W` views starting at `start`,

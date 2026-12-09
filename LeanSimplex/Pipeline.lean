@@ -26,6 +26,8 @@ def applySeq {S : Type} (exec : S → Proposal → S) : S → List Proposal → 
 structure DepthKPipeline (S : Type) where
   committed : S
   inflight  : List (Proposal × S) := []
+  committedView : View := 0
+  committedDigest : Digest := 0
   deriving Repr, BEq
 
 /-- Current speculative tip state (last entry of `inflight`, or `committed` if empty). -/
@@ -42,16 +44,24 @@ def InflightInv {S : Type} (exec : S → Proposal → S) : S → List (Proposal 
 def DepthKPipeline.Inv {S : Type} (exec : S → Proposal → S) (st : DepthKPipeline S) : Prop :=
   InflightInv exec st.committed st.inflight
 
-/-- Push a newly notarized proposal onto the tail of the speculative pipeline. -/
+/-- Push a notarized child of the current tip. A mismatched parent leaves the pipeline unchanged. -/
 def DepthKPipeline.pushNotarized {S : Type} (exec : S → Proposal → S)
     (st : DepthKPipeline S) (p : Proposal) : DepthKPipeline S :=
-  { st with inflight := st.inflight ++ [(p, exec st.tipState p)] }
+  let (tipView, tipDigest) :=
+    match st.inflight.getLast? with
+    | some (tip, _) => (tip.view, tip.digest)
+    | none => (st.committedView, st.committedDigest)
+  if p.parentView = tipView ∧ p.parentDigest = tipDigest ∧ tipView < p.view then
+    { st with inflight := st.inflight ++ [(p, exec st.tipState p)] }
+  else
+    st
 
 /-- Commit the oldest in-flight proposal upon `Finalization`, leaving remaining `k - 1` entries in flight. -/
 def DepthKPipeline.commitHead {S : Type} (st : DepthKPipeline S) : DepthKPipeline S :=
   match st.inflight with
   | [] => st
-  | (_, s) :: rest => { committed := s, inflight := rest }
+  | (p, s) :: rest =>
+    { committed := s, inflight := rest, committedView := p.view, committedDigest := p.digest }
 
 /-- Drain an in-flight list structurally from `committed`. -/
 def drainInflight {S : Type} : S → List (Proposal × S) → S
@@ -119,7 +129,10 @@ theorem pipeline_push_preserves_inv {S : Type} (exec : S → Proposal → S)
     (st : DepthKPipeline S) (p : Proposal) (hInv : st.Inv exec) :
     (st.pushNotarized exec p).Inv exec := by
   unfold DepthKPipeline.Inv DepthKPipeline.pushNotarized DepthKPipeline.tipState
-  exact inflightInv_append_single exec st.committed st.inflight p hInv
+  dsimp only
+  split
+  · exact inflightInv_append_single exec st.committed st.inflight p hInv
+  · exact hInv
 
 /-- Theorem 2: Committing the oldest in-flight proposal commits `exec st.committed p₀` and
     preserves `Inv` for the entire remaining `k - 1` speculative suffix. -/
@@ -149,7 +162,7 @@ theorem pipeline_commitHead_preserves_inv {S : Type} (exec : S → Proposal → 
 theorem pipeline_commitAll_eq_serial {S : Type} (exec : S → Proposal → S)
     (st : DepthKPipeline S) (hInv : st.Inv exec) :
     st.commitAll = applySeq exec st.committed (st.inflight.map Prod.fst) := by
-  rcases st with ⟨committed, inflight⟩
+  rcases st with ⟨committed, inflight, committedView, committedDigest⟩
   unfold DepthKPipeline.Inv at hInv
   unfold DepthKPipeline.commitAll
   induction inflight generalizing committed with

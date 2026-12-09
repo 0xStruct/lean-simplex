@@ -15,13 +15,13 @@ Machine-checked **Lean 4** formal specification, safety/liveness proofs, and nat
 | `LeanSimplex.Types` | Full `Proposal` (`view`, `parentView`, `parentDigest`, `digest`), domain-separated `Subject`, `SignedVote` (with `XmssSlot`), `ConflictEvidence`, `Validator` | `subject_notarize_ne_nullify`, `subject_finalize_ne_nullify`, `subject_notarize_ne_finalize` |
 | `LeanSimplex.Quorum` | Stake-weighted `IsQuorum` (`> 2/3`), `ByzantineBound` (`≤ 1/3`), `interIds` | `stakeOf_inter_ge`, `accountable_quorum_overlap`, `quorum_intersection_honest`, `quorum_has_honest` |
 | `LeanSimplex.Safety` | Asynchronous Commonware Simplex safety (`Notarize` / `Certify` / `Finalize` / `Nullify`, multi-view nullification skipping) & constructive slashing | `finalized_implies_no_nullification`, `notarization_unique_per_view`, `finalization_unique_per_view`, `chain_consistency`, `finalized_chain_comparable`, `accountable_safety_nullify_finalize`, `accountable_safety_conflicting_notarize` |
-| `LeanSimplex.WalRecovery` | Executable per-replica `voter::Round` + write-before-send WAL (`journal`) + stateful XMSS watermark state machine with arbitrary crashes | `ReplicaInv.runTrace`, `crash_safe_no_nullify_finalize`, `crash_safe_unique_notarize`, `crash_safe_xmss_slot_unique` |
+| `LeanSimplex.WalRecovery` | Executable per-replica `voter::Round`, write-before-send WAL and XMSS watermark with ordinary and minimal-WAL crash recovery | `ReplicaInv.runTrace`, `minimal_wal_preserves_xmss_watermark`, `minimal_wal_retains_signing_records`, `crash_safe_no_nullify_finalize`, `crash_safe_unique_notarize`, `crash_safe_xmss_slot_unique` |
 | `LeanSimplex.Refinement` | End-to-end refinement from crash-prone executable `ReplicaState`s to global `Safety.HonestRules` | `refinement_honest_rules`, `end_to_end_crash_safe_consistency` |
 | `LeanSimplex.Batcher` | Lazy-verification `batcher` anti-pollution, conflict detection, and round-robin `Elector` | `batcher_transparency`, `batcher_detects_nullify_finalize`, `batcher_detects_conflicting_notarize`, `roundRobin_elects_honest_in_window` |
 | `LeanSimplex.Liveness` | Partial-synchrony (`GST`, `Δ`, `timerDuration > 3Δ`) timed execution & bounded finalization | `honest_validators_form_quorum`, `good_view_finalizes`, `eventual_finalization_after_gst` |
-| `LeanSimplex.Optimizations` | Formal safety proofs for all 4 toggleable `OptFlags` | `minimal_wal_preserves_xmss_watermark`, `minimal_wal_retains_signing_records`, `fast_path_blocks_nullification`, `fast_path_unique_per_view`, `pipelined_speculative_commit_eq`, `pipelined_speculative_rollback_safe`, `batcher_pruning_preserves_live_quorum` |
+| `LeanSimplex.Optimizations` | Optimization flags and proofs for fast finalization, single-entry speculation, and pruning | `fast_path_blocks_nullification`, `fast_path_unique_per_view`, `pipelined_speculative_commit_eq`, `pipelined_speculative_rollback_safe`, `batcher_pruning_preserves_live_quorum` |
 | `LeanSimplex.Reconfig` | Multi-epoch dynamic validator-set reconfiguration safety | `epoch_finalized_blocks_nullification`, `epoch_notarization_unique`, `multi_epoch_chain_consistency` |
-| `LeanSimplex.VrfElector` | Unpredictable VRF-seeded leader election (`C-Simplex` / `lean_vrf`) | `vrfElector_mem`, `vrf_anti_grinding`, `vrf_eventual_finalization_after_gst` |
+| `LeanSimplex.VrfElector` | Agreement on the seed and leader derived from a notarized proposal and a common prior seed | `vrfElector_mem`, `vrf_notarized_seed_agreement`, `vrf_eventual_finalization_after_gst` |
 | `LeanSimplex.Pipeline` | Depth-$k$ concurrent speculative execution with prefix-commit & partial rollback | `pipeline_push_preserves_inv`, `pipeline_commitHead_preserves_inv`, `pipeline_commitAll_eq_serial`, `pipeline_rollbackFrom_preserves_inv` |
 | `LeanSimplex.Oracle` | Native compiled differential test oracle (`lean-simplex-oracle`) | `--self-test` & flushed JSON-lines stdin/stdout REPL |
 
@@ -45,6 +45,8 @@ Feed whitespace-delimited commands on `stdin`; each command flushes one JSON lin
 
 ```text
 init <validator_id>
+flags <minimal_wal_fsync> <fast_path_finalization> <pipelined_certify> <batcher_skip_pruning>
+epoch <number>
 notarize <view> <parent_view> <parent_digest> <digest>
 certify <view> <parent_view> <parent_digest> <digest> <true|false>
 finalize <view> <parent_view> <parent_digest> <digest>
@@ -52,10 +54,22 @@ nullify <view>
 crash
 ```
 
-Example response:
+Replica event responses report the new vote, signing watermark, replay-log length, fsync count, and speculative depth. This example shows a notarization with `pipelined_certify` enabled.
+
 ```json
-{"emitted":{"kind":"notarize","signer":1,"view":1,"parent_view":0,"parent_digest":0,"digest":111,"slot":0},"next_xmss_slot":1,"wal_len":1,"total_emitted":1}
+{"emitted":{"kind":"notarize","signer":1,"view":1,"parent_view":0,"parent_digest":0,"digest":111,"slot":0},"next_xmss_slot":1,"wal_len":1,"total_emitted":1,"fsyncs":1,"speculative":true,"speculative_depth":1}
 ```
+
+The following commands exercise the fast path and pruning. Configure the committee with distinct validator IDs and positive stakes, then submit votes that the test harness has already verified.
+
+```text
+committee <validator_id> <stake> [<validator_id> <stake> ...]
+verified_vote <validator_id> notarize <view> <parent_view> <parent_digest> <digest>
+verified_vote <validator_id> finalize <view> <parent_view> <parent_digest> <digest>
+verified_vote <validator_id> nullify <view>
+```
+
+`verified_vote` reports the ordinary quorum, fast finalization or nullification, highest observed finalized view, and buffered vote count. With pruning enabled, the batcher drops votes below that finalized view and ignores further votes for those views.
 
 ---
 
